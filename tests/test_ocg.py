@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from ocg.config import SCHEMA_VERSION, database_path, discover_project_root
+from ocg.db import open_database
+from ocg.indexer import sync_project
+from ocg.query import compute_impact, fetch_callers, fetch_callees, resolve_symbol
+
+
+class CodeGraphTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        (self.root / ".git").mkdir()
+        self.write(
+            "service.py",
+            """
+class Formatter:
+    def render(self, name: str) -> str:
+        return name.upper()
+
+
+def build_formatter() -> Formatter:
+    return Formatter()
+
+
+def run(name: str) -> str:
+    formatter = build_formatter()
+    return formatter.render(name)
+""",
+        )
+        self.write(
+            "app.py",
+            """
+from service import run
+
+
+def main(name: str) -> str:
+    return run(name)
+""",
+        )
+        self.connection = open_database(self.root)
+
+    def tearDown(self) -> None:
+        self.connection.close()
+        self.tempdir.cleanup()
+
+    def test_sync_and_queries(self) -> None:
+        report = sync_project(self.connection, self.root)
+        self.assertEqual(report.indexed, 2)
+
+        run_symbol = resolve_symbol(self.connection, "service.run")
+        callers = fetch_callers(self.connection, run_symbol.key)
+        caller_pairs = {(row["source_full_name"], row["kind"]) for row in callers}
+        self.assertIn(("app", "IMPORTS"), caller_pairs)
+        self.assertIn(("app.main", "CALLS"), caller_pairs)
+
+        callees = fetch_callees(self.connection, run_symbol.key)
+        callee_names = {row["target_full_name"] or row["target_display"] for row in callees}
+        self.assertIn("service.build_formatter", callee_names)
+        self.assertIn("service.Formatter.render", callee_names)
+
+        impact = compute_impact(self.connection, run_symbol.key)
+        impact_names = [item[1].full_name for item in impact]
+        self.assertIn("app", impact_names)
+        self.assertIn("app.main", impact_names)
+
+    def test_invalid_existing_file_drops_stale_symbols(self) -> None:
+        first_report = sync_project(self.connection, self.root)
+        self.assertEqual(first_report.indexed, 2)
+
+        self.write(
+            "service.py",
+            """
+def broken(
+""",
+        )
+
+        second_report = sync_project(self.connection, self.root)
+        self.assertTrue(second_report.full_reindex)
+        self.assertTrue(second_report.warnings)
+
+        with self.assertRaises(LookupError):
+            resolve_symbol(self.connection, "service.run")
+
+        app_symbol = resolve_symbol(self.connection, "app.main")
+        callees = fetch_callees(self.connection, app_symbol.key)
+        self.assertEqual(len(callees), 1)
+        self.assertIsNone(callees[0]["target_full_name"])
+        self.assertEqual(callees[0]["target_display"], "run")
+
+    def test_mtime_only_change_updates_file_metadata(self) -> None:
+        first_report = sync_project(self.connection, self.root)
+        self.assertEqual(first_report.indexed, 2)
+
+        before_row = self.connection.execute(
+            "SELECT mtime_ns FROM files WHERE path = ?",
+            ("service.py",),
+        ).fetchone()
+        self.assertIsNotNone(before_row)
+
+        service_path = self.root / "service.py"
+        old_mtime_ns = service_path.stat().st_mtime_ns
+        new_mtime_ns = old_mtime_ns + 5_000_000_000
+        os.utime(service_path, ns=(new_mtime_ns, new_mtime_ns))
+
+        second_report = sync_project(self.connection, self.root)
+        self.assertEqual(second_report.indexed, 0)
+        self.assertEqual(second_report.changed, 0)
+
+        after_row = self.connection.execute(
+            "SELECT mtime_ns FROM files WHERE path = ?",
+            ("service.py",),
+        ).fetchone()
+        self.assertIsNotNone(after_row)
+        self.assertEqual(after_row["mtime_ns"], new_mtime_ns)
+
+    def test_annotation_uses_cover_common_generics(self) -> None:
+        self.write(
+            "typesample.py",
+            """
+class Foo:
+    pass
+
+
+def wrap(items: list[Foo], fallback: Foo | None, options: dict[str, Foo]) -> tuple[Foo, list[Foo]]:
+    return fallback or items[0], items
+""",
+        )
+
+        sync_project(self.connection, self.root)
+        foo_symbol = resolve_symbol(self.connection, "typesample.Foo")
+        callers = fetch_callers(self.connection, foo_symbol.key)
+        wrap_uses = [
+            row
+            for row in callers
+            if row["source_full_name"] == "typesample.wrap" and row["kind"] == "USES"
+        ]
+        self.assertGreaterEqual(len(wrap_uses), 4)
+
+    def test_comprehension_target_shadows_outer_symbol(self) -> None:
+        self.write(
+            "compcase.py",
+            """
+def factory() -> object:
+    return object()
+
+
+def call_each(factories):
+    return [factory() for factory in factories]
+""",
+        )
+
+        sync_project(self.connection, self.root)
+        call_each_symbol = resolve_symbol(self.connection, "compcase.call_each")
+        callees = fetch_callees(self.connection, call_each_symbol.key)
+        exact_names = {row["target_full_name"] for row in callees if row["target_full_name"]}
+        unknown_names = {
+            row["target_display"]
+            for row in callees
+            if row["target_full_name"] is None
+        }
+        self.assertNotIn("compcase.factory", exact_names)
+        self.assertIn("factory", unknown_names)
+
+    def test_schema_version_mismatch_rebuilds_cache(self) -> None:
+        sync_project(self.connection, self.root)
+        self.connection.close()
+
+        raw = sqlite3.connect(database_path(self.root))
+        raw.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            ("0",),
+        )
+        raw.commit()
+        raw.close()
+
+        self.connection = open_database(self.root)
+        version_row = self.connection.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()
+        files_row = self.connection.execute(
+            "SELECT COUNT(*) AS total FROM files"
+        ).fetchone()
+        self.assertEqual(version_row["value"], str(SCHEMA_VERSION))
+        self.assertEqual(files_row["total"], 0)
+
+    def test_project_root_is_cwd(self) -> None:
+        nested = self.root / "pkg" / "subdir"
+        nested.mkdir(parents=True)
+        self.assertEqual(discover_project_root(nested), nested)
+
+    def write(self, relative_path: str, source: str) -> None:
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source.strip() + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    unittest.main()
