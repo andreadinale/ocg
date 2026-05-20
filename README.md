@@ -77,14 +77,7 @@ This keeps environment selection simple:
 - if OpenCode was started inside a virtualenv, `python` is that virtualenv
 - otherwise `python` is the system interpreter
 
-`ocg` discovers the project root by walking upward from the current directory
-until it finds one of:
-
-- `.git`
-- `.hg`
-- `.svn`
-- `.opencode`
-- `pyproject.toml`
+`ocg` uses the current working directory as the project root.
 
 The SQLite index is stored per project at:
 
@@ -106,13 +99,16 @@ python -m ocg callees <query>
 python -m ocg impact <query>
 ```
 
-- `init` — create the local SQLite index
+- `init` — show the project root and database path
 - `sync` — scan files and update the index; `--full` forces a complete rebuild
 - `stats` — show file, symbol, and edge counts
 - `symbol` — resolve a symbol and show its parameters and return type
 - `callers` — show what calls or references a symbol
-- `callees` — show what a symbol calls or references
+- `callees` — show what a symbol calls
 - `impact` — show transitive upstream impact of changing a symbol
+
+Query commands (`stats`, `symbol`, `callers`, `callees`, `impact`) automatically
+sync the index before running, so you do not need to run `sync` manually first.
 
 ## Development
 
