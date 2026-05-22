@@ -43,6 +43,9 @@ created automatically on first use.
 If `python -m ocg` fails with `No module named ocg`, the tool is not installed
 for the `python` visible in this session.
 
+After updating `ocg`, restart OpenCode so it reloads the latest copy of this
+skill.
+
 ## Query format
 
 Queries match against `module.function`, `ClassName.method`,

@@ -72,6 +72,28 @@ mkdir -p ~/.config/opencode/skills/ocg
 cp SKILL.md ~/.config/opencode/skills/ocg/SKILL.md
 ```
 
+## Update
+
+If `ocg` is already installed, update both the Python package and the global
+OpenCode skill by rerunning the installer from the updated checkout:
+
+```bash
+bash install.sh
+```
+
+This is the recommended update path because it refreshes both pieces together.
+
+If you installed manually, update the package in the same Python that OpenCode
+will call as `python`, then recopy the skill:
+
+```bash
+python3 -m pip install --user --upgrade .
+mkdir -p ~/.config/opencode/skills/ocg
+cp SKILL.md ~/.config/opencode/skills/ocg/SKILL.md
+```
+
+Restart OpenCode after updating so it reloads the new skill text.
+
 ## Runtime Model
 
 The skill should always call:

@@ -30,7 +30,7 @@ if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
     fi
 fi
 
-echo "Installing ocg..."
+echo "Installing or updating ocg..."
 if "$PYTHON" -m pip install --user --break-system-packages "$SCRIPT_DIR" 2>/dev/null; then
     :
 elif "$PYTHON" -m pip install --user "$SCRIPT_DIR" 2>/dev/null; then
@@ -57,4 +57,5 @@ fi
 
 echo ""
 echo "Done. Run: $OCG_CMD stats"
+echo "This updates both the ocg package and the global OpenCode skill."
 echo "Restart OpenCode if it is already running."
