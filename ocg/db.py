@@ -8,25 +8,35 @@ from pathlib import Path
 from .config import SCHEMA_VERSION, database_path, state_dir
 from .schema import SCHEMA_SQL
 
+DB_TIMEOUT_SECONDS = 30
+LOCKED_MESSAGE = "database is locked; close other ocg/OpenCode sessions using this project and retry"
+
 
 def open_database(project_root: Path) -> sqlite3.Connection:
     root = state_dir(project_root)
     root.mkdir(parents=True, exist_ok=True)
 
-    connection = sqlite3.connect(database_path(project_root))
+    connection = sqlite3.connect(database_path(project_root), timeout=DB_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
+    connection.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT_SECONDS * 1000)}")
     connection.execute("PRAGMA foreign_keys = ON")
-    if schema_requires_reset(connection):
-        reset_database(connection)
-    connection.executescript(SCHEMA_SQL)
-    connection.execute(
-        """
-        INSERT INTO meta(key, value)
-        VALUES('schema_version', ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        (str(SCHEMA_VERSION),),
-    )
+    try:
+        if schema_requires_reset(connection):
+            reset_database(connection)
+        connection.executescript(SCHEMA_SQL)
+        connection.execute(
+            """
+            INSERT INTO meta(key, value)
+            VALUES('schema_version', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (str(SCHEMA_VERSION),),
+        )
+    except sqlite3.OperationalError as error:
+        connection.close()
+        if "locked" in str(error).lower():
+            raise sqlite3.OperationalError(LOCKED_MESSAGE) from error
+        raise
     return connection
 
 

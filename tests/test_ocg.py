@@ -5,8 +5,10 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ocg.config import SCHEMA_VERSION, database_path, discover_project_root
+import ocg.db as db_module
 from ocg.db import open_database
 from ocg.indexer import sync_project
 from ocg.query import compute_impact, fetch_callers, fetch_callees, resolve_symbol
@@ -321,6 +323,56 @@ function hidden(): void {}
         self.assertEqual(report.scanned, 2)
         with self.assertRaises(LookupError):
             resolve_symbol(self.connection, "Vendor\\Package\\hidden")
+
+    def test_php_duplicate_conditional_functions_do_not_crash_indexing(self) -> None:
+        self.write(
+            "compat.php",
+            """
+<?php
+
+if (!function_exists('utf8_encode')) {
+    if (extension_loaded('mbstring')) {
+        function utf8_encode($text): string {
+            return $text;
+        }
+    } else {
+        function utf8_encode($text): string {
+            return $text;
+        }
+    }
+}
+""",
+        )
+
+        report = sync_project(self.connection, self.root)
+        self.assertEqual(report.indexed, 3)
+        symbol = resolve_symbol(self.connection, "utf8_encode")
+        self.assertEqual(symbol.full_name, "utf8_encode")
+
+    def test_locked_schema_reset_reports_human_error(self) -> None:
+        sync_project(self.connection, self.root)
+        self.connection.close()
+
+        raw = sqlite3.connect(database_path(self.root))
+        raw.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            ("0",),
+        )
+        raw.commit()
+
+        lock = sqlite3.connect(database_path(self.root))
+        lock.execute("BEGIN EXCLUSIVE")
+        try:
+            with mock.patch.object(db_module, "DB_TIMEOUT_SECONDS", 0.01):
+                with self.assertRaises(sqlite3.OperationalError) as error:
+                    open_database(self.root)
+            self.assertIn("database is locked", str(error.exception))
+            self.assertIn("close other ocg/OpenCode sessions", str(error.exception))
+        finally:
+            lock.rollback()
+            lock.close()
+            raw.close()
+            self.connection = open_database(self.root)
 
     def write(self, relative_path: str, source: str) -> None:
         path = self.root / relative_path

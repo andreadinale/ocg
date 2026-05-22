@@ -92,6 +92,7 @@ def scan_module(source: str) -> ModuleDecl:
         uses.extend(parse_use_clause(match.group(1).strip(), line, column))
 
     classes: list[ClassDecl] = []
+    class_ranges: list[tuple[int, int]] = []
     for match in CLASS_PATTERN.finditer(sanitized):
         if depths[match.start()] != 0:
             continue
@@ -115,10 +116,14 @@ def scan_module(source: str) -> ModuleDecl:
         )
         class_decl.methods = scan_methods(sanitized, line_starts, class_decl.body_start, class_decl.body_end)
         classes.append(class_decl)
+        class_ranges.append((match.start(), close_brace))
 
     functions: list[FunctionDecl] = []
+    function_ranges: list[tuple[int, int]] = []
     for match in TOP_LEVEL_FUNCTION_PATTERN.finditer(sanitized):
-        if depths[match.start()] != 0:
+        if is_inside_ranges(match.start(), class_ranges):
+            continue
+        if is_inside_ranges(match.start(), function_ranges):
             continue
         open_brace = sanitized.find("{", match.start())
         if open_brace < 0:
@@ -139,6 +144,7 @@ def scan_module(source: str) -> ModuleDecl:
                 is_method=False,
             )
         )
+        function_ranges.append((match.start(), close_brace))
 
     return ModuleDecl(
         namespace=namespace,
@@ -379,3 +385,10 @@ def parse_use_target(text: str) -> tuple[str, str]:
     if len(parts) == 2:
         alias = parts[1].strip()
     return target, alias
+
+
+def is_inside_ranges(position: int, ranges: list[tuple[int, int]]) -> bool:
+    for start, end in ranges:
+        if start <= position <= end:
+            return True
+    return False

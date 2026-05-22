@@ -22,10 +22,13 @@ class DeclarationCollector:
         self.symbols: list[SymbolRecord] = []
         self.parameters: list[ParameterRecord] = []
         self.returns: list[ReturnRecord] = []
+        self.seen_symbol_keys: set[str] = set()
 
     def collect(self, source: str) -> None:
         parsed = scan_module(source)
-        self.symbols = [
+        self.symbols = []
+        self.seen_symbol_keys.clear()
+        self._add_symbol(
             SymbolRecord(
                 key=module_key(self.module),
                 full_name=self.module,
@@ -39,12 +42,12 @@ class DeclarationCollector:
                 end_line=1,
                 end_column=0,
             )
-        ]
+        )
 
         for class_decl in parsed.classes:
             class_full_name = namespaced_name(parsed.namespace, class_decl.name)
             class_key = symbol_key(self.module, class_decl.name)
-            self.symbols.append(
+            added_class = self._add_symbol(
                 SymbolRecord(
                     key=class_key,
                     full_name=class_full_name,
@@ -59,9 +62,11 @@ class DeclarationCollector:
                     end_column=class_decl.column,
                 )
             )
+            if not added_class:
+                continue
             for method_decl in class_decl.methods:
                 method_key = symbol_key(self.module, f"{class_decl.name}.{method_decl.name}")
-                self.symbols.append(
+                if not self._add_symbol(
                     SymbolRecord(
                         key=method_key,
                         full_name=member_full_name(class_full_name, method_decl.name),
@@ -75,7 +80,8 @@ class DeclarationCollector:
                         end_line=method_decl.line,
                         end_column=method_decl.column,
                     )
-                )
+                ):
+                    continue
                 self.parameters.extend(extract_parameters(method_key, method_decl.params_text))
                 if method_decl.return_text:
                     self.returns.append(
@@ -88,7 +94,7 @@ class DeclarationCollector:
 
         for function_decl in parsed.functions:
             function_key = symbol_key(self.module, function_decl.name)
-            self.symbols.append(
+            if not self._add_symbol(
                 SymbolRecord(
                     key=function_key,
                     full_name=namespaced_name(parsed.namespace, function_decl.name),
@@ -102,7 +108,8 @@ class DeclarationCollector:
                     end_line=function_decl.line,
                     end_column=function_decl.column,
                 )
-            )
+            ):
+                continue
             self.parameters.extend(extract_parameters(function_key, function_decl.params_text))
             if function_decl.return_text:
                 self.returns.append(
@@ -112,6 +119,13 @@ class DeclarationCollector:
                         source="annotation",
                     )
                 )
+
+    def _add_symbol(self, record: SymbolRecord) -> bool:
+        if record.key in self.seen_symbol_keys:
+            return False
+        self.seen_symbol_keys.add(record.key)
+        self.symbols.append(record)
+        return True
 
 
 def extract_parameters(symbol_key_name: str, params_text: str) -> list[ParameterRecord]:

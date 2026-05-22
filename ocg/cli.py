@@ -17,7 +17,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     project_root = discover_project_root(Path.cwd())
-    connection = open_database(project_root)
+    try:
+        connection = open_database(project_root)
+    except sqlite3.Error as error:
+        print(line("ERROR", message=str(error)))
+        return 1
 
     try:
         if args.command == "init":
