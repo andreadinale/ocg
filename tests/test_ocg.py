@@ -195,6 +195,133 @@ def call_each(factories):
         nested.mkdir(parents=True)
         self.assertEqual(discover_project_root(nested), nested)
 
+    def test_php_sync_and_queries(self) -> None:
+        self.write(
+            "src/Service/Formatter.php",
+            """
+<?php
+
+namespace App\\Service;
+
+class Formatter {
+    public function render(string $name): string {
+        return strtoupper($name);
+    }
+}
+
+function build_formatter(): Formatter {
+    return new Formatter();
+}
+
+function run(string $name): string {
+    $formatter = build_formatter();
+    return $formatter->render($name);
+}
+""",
+        )
+        self.write(
+            "src/App/HomeController.php",
+            """
+<?php
+
+namespace App\\App;
+
+use App\\Service\\Formatter;
+use function App\\Service\\build_formatter;
+use function App\\Service\\run as run_formatter;
+
+class HomeController extends Formatter {
+    public function index(string $name): string {
+        $local = build_formatter();
+        $this->render($name);
+        return run_formatter($name) . $local->render($name);
+    }
+}
+""",
+        )
+
+        report = sync_project(self.connection, self.root)
+        self.assertEqual(report.indexed, 4)
+
+        run_symbol = resolve_symbol(self.connection, "App\\Service\\run")
+        callers = fetch_callers(self.connection, run_symbol.key)
+        caller_pairs = {(row["source_full_name"], row["kind"]) for row in callers}
+        self.assertIn(("src.App.HomeController", "IMPORTS"), caller_pairs)
+        self.assertIn(("App\\App\\HomeController.index", "CALLS"), caller_pairs)
+
+        method_symbol = resolve_symbol(self.connection, "App\\App\\HomeController.index")
+        callees = fetch_callees(self.connection, method_symbol.key)
+        callee_names = {row["target_full_name"] or row["target_display"] for row in callees}
+        self.assertIn("App\\Service\\build_formatter", callee_names)
+        self.assertIn("App\\Service\\Formatter.render", callee_names)
+
+        formatter_symbol = resolve_symbol(self.connection, "App\\Service\\Formatter")
+        formatter_callers = fetch_callers(self.connection, formatter_symbol.key)
+        formatter_pairs = {(row["source_full_name"], row["kind"]) for row in formatter_callers}
+        self.assertIn(("App\\Service\\build_formatter", "CALLS"), formatter_pairs)
+        self.assertIn(("src.App.HomeController", "IMPORTS"), formatter_pairs)
+        self.assertIn(("App\\App\\HomeController", "INHERITS"), formatter_pairs)
+
+        impact = compute_impact(self.connection, formatter_symbol.key)
+        impact_names = [item[1].full_name for item in impact]
+        self.assertIn("App\\App\\HomeController", impact_names)
+
+    def test_php_grouped_use_imports(self) -> None:
+        self.write(
+            "src/Support/Types.php",
+            """
+<?php
+
+namespace App\\Support;
+
+class Input {}
+class Output {}
+""",
+        )
+        self.write(
+            "src/Worker/Job.php",
+            """
+<?php
+
+namespace App\\Worker;
+
+use App\\Support\\{Input, Output as FinalOutput};
+
+function handle(Input $input): FinalOutput {
+    return new FinalOutput();
+}
+""",
+        )
+
+        sync_project(self.connection, self.root)
+
+        input_symbol = resolve_symbol(self.connection, "App\\Support\\Input")
+        input_callers = {(row["source_full_name"], row["kind"]) for row in fetch_callers(self.connection, input_symbol.key)}
+        self.assertIn(("src.Worker.Job", "IMPORTS"), input_callers)
+        self.assertIn(("App\\Worker\\handle", "USES"), input_callers)
+
+        output_symbol = resolve_symbol(self.connection, "App\\Support\\Output")
+        output_callers = {(row["source_full_name"], row["kind"]) for row in fetch_callers(self.connection, output_symbol.key)}
+        self.assertIn(("src.Worker.Job", "IMPORTS"), output_callers)
+        self.assertIn(("App\\Worker\\handle", "USES"), output_callers)
+
+    def test_vendor_directory_is_ignored(self) -> None:
+        self.write(
+            "vendor/package/Hidden.php",
+            """
+<?php
+
+namespace Vendor\\Package;
+
+function hidden(): void {}
+""",
+        )
+
+        report = sync_project(self.connection, self.root)
+        self.assertEqual(report.scanned, 2)
+        with self.assertRaises(LookupError):
+            resolve_symbol(self.connection, "Vendor\\Package\\hidden")
+
     def write(self, relative_path: str, source: str) -> None:
         path = self.root / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)

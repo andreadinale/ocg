@@ -1,6 +1,6 @@
 ---
 name: ocg
-description: Use when you need to find which symbols call or are called by a specific named Python symbol, or what code is transitively impacted by changing it. Prefer `python -m ocg` first, then `glob` or `grep` only on the narrowed scope.
+description: Use when you need to find which symbols call or are called by a specific named Python or PHP symbol, or what code is transitively impacted by changing it. Prefer `python -m ocg` first, then `glob` or `grep` only on the narrowed scope.
 ---
 
 # OCG
@@ -9,7 +9,7 @@ description: Use when you need to find which symbols call or are called by a spe
 
 - The task needs implementation details from inside a function body, not just
   the graph of relationships.
-- The task is about non-Python files.
+- The task is about files outside Python or PHP.
 - The user needs an exact raw text or regex search across the whole repository.
 - The graph result is ambiguous or unresolved and direct file reading is faster.
 - The user asks broad architecture questions like "how does the system work?"
@@ -45,8 +45,10 @@ for the `python` visible in this session.
 
 ## Query format
 
-Queries match against `module.function`, `ClassName.method`, or short names
-like `function_name`. Use the full dotted name when a short name is ambiguous.
+Queries match against `module.function`, `ClassName.method`,
+`Namespace\\Class.method`, `Namespace\\function_name`, or short names like
+`function_name`. Use the most specific full name when a short name is
+ambiguous.
 
 Examples: `service.run`, `Formatter.render`, `build_formatter`
 
@@ -69,7 +71,7 @@ more specific full name.
 - For decorators, framework hooks, registries, dynamic imports, and string-based
   lookups, verify with `grep` or file reads before claiming code is unused.
 - `callers` is intentionally broad: it shows upstream semantic references,
-  including direct call sites, importers, and type-annotation uses.
+  including direct call sites, importers, inheritors, and type uses.
 - Empty `callers` output does not mean code is dead. Always verify with `grep`
   for decorators, CLI entrypoints, test imports, framework hooks, and
   string-based lookups before concluding code is unused.
@@ -95,6 +97,7 @@ more specific full name.
 - `MATCH` means the query is ambiguous — rerun with a more specific full name.
 - `CALLER` shows direct semantic call edges.
 - `IMPORTER` shows import edges returned by `callers`.
+- `INHERITOR` shows classes that extend or implement the target.
 - `USES` shows type-annotation usage (a class used as a parameter type, return
   type, or variable annotation).
 - `CALLEE` shows semantic call edges.
@@ -104,9 +107,10 @@ more specific full name.
 
 ## Limits
 
-- The graph is Python-only.
-- Dynamic Python patterns may remain unresolved.
+- The graph supports Python and pragmatic PHP.
+- Python support is stronger than PHP support.
+- Dynamic Python and PHP patterns may remain unresolved.
 - The database stores metadata and relationships, not source code.
 - Use direct file reads when exact implementation details matter.
-- `USES` edges track type annotations but do not track string-based type
-  references (e.g., `"MyClass"` in Pydantic `model_rebuild`).
+- `USES` edges track Python annotations and PHP type hints, but do not track
+  string-based references or framework magic.

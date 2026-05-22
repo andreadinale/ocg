@@ -121,6 +121,8 @@ def command_callers(connection: sqlite3.Connection, query: str) -> int:
             label = "USES"
         elif row["kind"] == "IMPORTS":
             label = "IMPORTER"
+        elif row["kind"] == "INHERITS":
+            label = "INHERITOR"
         print(
             line(
                 label,

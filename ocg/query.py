@@ -134,7 +134,7 @@ def fetch_callers(connection: sqlite3.Connection, symbol_key: str) -> list[sqlit
             FROM symbols
             JOIN files ON files.id = symbols.file_id
         ) AS s ON s.key = e.source_key
-        WHERE e.target_key = ? AND e.kind IN ('CALLS', 'USES', 'IMPORTS')
+        WHERE e.target_key = ? AND e.kind IN ('CALLS', 'USES', 'IMPORTS', 'INHERITS')
         ORDER BY s.full_name, e.line, e.column
         """,
         (symbol_key,),

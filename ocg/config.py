@@ -22,6 +22,7 @@ IGNORED_DIR_NAMES = frozenset(
         ".mypy_cache",
         ".pytest_cache",
         "node_modules",
+        "vendor",
         "dist",
         "build",
     }

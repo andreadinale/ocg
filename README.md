@@ -1,6 +1,6 @@
 # ocg
 
-`ocg` is a small local code graph for Python projects.
+`ocg` is a small local code graph for Python and PHP projects.
 
 It is designed to stay simple:
 
@@ -10,13 +10,21 @@ It is designed to stay simple:
 - fast text output for coding agents
 - complements `grep`, `read`, and `glob` instead of replacing them
 
+Language support is intentionally uneven:
+
+- Python support is the strongest because it uses the stdlib AST.
+- PHP support is best-effort and focuses on obvious declarations, imports,
+  inheritance, type hints, and common call patterns.
+- Dynamic patterns stay unresolved on purpose. The graph is a map, not the
+  final source of truth.
+
 ## Requirements
 
 - Python 3.10+
 - the shell must expose that interpreter as `python3` (overridable via `PYTHON`)
 
-`ocg` does not need the project's dependencies installed. It only needs a
-Python version that can parse the project's syntax.
+`ocg` does not need the target project's dependencies installed. It only needs
+the local Python runtime that executes `ocg` itself.
 
 Once installed, `python -m ocg` works from the project root or any subdirectory
 inside the project being analyzed. If `~/.local/bin` is on `PATH`, the `ocg`
@@ -109,6 +117,16 @@ python -m ocg impact <query>
 
 Query commands (`stats`, `symbol`, `callers`, `callees`, `impact`) automatically
 sync the index before running, so you do not need to run `sync` manually first.
+
+## Language Notes
+
+- Python: declarations, imports, calls, inheritance, and type-annotation uses.
+- PHP: declarations, `use` imports, `extends`/`implements`, return and
+  parameter type hints, `new`, `$this->method()`, `ClassName::method()`, and
+  simple local object flow.
+
+For both languages, unresolved dynamic behavior is reported as textual or
+external targets instead of guessed edges.
 
 ## Development
 
